@@ -1,0 +1,713 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>立体五子棋 | 双人对弈</title>
+    <style>
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        html, body {
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            overflow: hidden;
+            background: radial-gradient(circle at center, #231f1d 0%, #110f0e 100%);
+            font-family: "PingFang SC", "Microsoft YaHei", sans-serif;
+            user-select: none; -webkit-user-select: none;
+            touch-action: none;
+            color: #f3ece1;
+        }
+
+        /* 顶部白棋栏（支持面对面180°翻转） */
+        #top-bar {
+            position: fixed; top: 16px; left: 16px; right: 16px;
+            display: flex; justify-content: space-between; align-items: center;
+            z-index: 20; pointer-events: none;
+            transition: transform 0.35s ease;
+        }
+        #top-bar.flipped {
+            transform: rotate(180deg);
+        }
+
+        /* 底部黑棋栏与操作按钮 */
+        #bottom-bar {
+            position: fixed; bottom: 18px; left: 16px; right: 16px;
+            display: flex; justify-content: space-between; align-items: center;
+            z-index: 20; pointer-events: none;
+        }
+
+        .player-pill {
+            pointer-events: auto;
+            display: flex; align-items: center; gap: 10px;
+            padding: 10px 16px; border-radius: 28px;
+            background: rgba(30, 26, 24, 0.88);
+            border: 2px solid rgba(255, 255, 255, 0.12);
+            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+            transition: all 0.22s ease;
+        }
+        .player-pill.active {
+            border-color: #eab308;
+            box-shadow: 0 0 18px rgba(234, 179, 8, 0.38);
+            transform: scale(1.04);
+        }
+
+        .dot {
+            width: 22px; height: 22px; border-radius: 50%; flex-shrink: 0;
+        }
+        .dot.black {
+            background: radial-gradient(circle at 35% 35%, #525252, #0a0a0a 75%);
+            border: 1px solid #666;
+        }
+        .dot.white {
+            background: radial-gradient(circle at 35% 35%, #ffffff, #d4d4d4 80%);
+            border: 1px solid #fff;
+        }
+
+        .player-label {
+            font-size: 15px; font-weight: bold; letter-spacing: 1px;
+        }
+        .turn-tag {
+            font-size: 12px; padding: 2px 9px; border-radius: 12px;
+            background: #eab308; color: #1a1408; font-weight: bold;
+            display: none;
+        }
+        .player-pill.active .turn-tag {
+            display: inline-block;
+        }
+
+        .btn-group {
+            pointer-events: auto;
+            display: flex; gap: 10px;
+        }
+        button {
+            background: rgba(36, 31, 28, 0.92);
+            border: 1px solid rgba(235, 215, 185, 0.32);
+            color: #f3ece1;
+            padding: 10px 16px; border-radius: 24px;
+            font-size: 14px; font-weight: bold;
+            cursor: pointer; transition: 0.15s;
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+        }
+        button:active { transform: scale(0.94); }
+        button.active-btn {
+            background: #eab308; color: #1a1408; border-color: #fde047;
+        }
+
+        /* 简洁提示条 */
+        #hint {
+            position: fixed; top: 76px; left: 50%; transform: translateX(-50%);
+            background: rgba(24, 20, 18, 0.85);
+            border: 1px solid rgba(235, 215, 185, 0.25);
+            color: #e5dac8; font-size: 13px; padding: 6px 16px; border-radius: 20px;
+            pointer-events: none; z-index: 15; white-space: nowrap;
+        }
+
+        /* 胜负结算弹窗（纯按钮与文字，无花哨特效） */
+        #win-modal {
+            position: fixed; inset: 0;
+            display: none; align-items: center; justify-content: center;
+            background: rgba(0, 0, 0, 0.45);
+            z-index: 40; pointer-events: auto;
+        }
+        #win-modal.show { display: flex; }
+        .win-card {
+            background: rgba(28, 24, 22, 0.96);
+            border: 2px solid #eab308;
+            border-radius: 20px;
+            padding: 26px 32px;
+            text-align: center;
+            box-shadow: 0 16px 48px rgba(0, 0, 0, 0.75);
+            min-width: 260px;
+        }
+        .win-card h2 {
+            margin: 0 0 8px 0; font-size: 26px; color: #fde047; letter-spacing: 2px;
+        }
+        .win-card p {
+            margin: 0 0 20px 0; font-size: 14px; color: #d6cbb9;
+        }
+        .win-actions {
+            display: flex; gap: 12px; justify-content: center;
+        }
+        .win-actions button.primary {
+            background: #eab308; color: #1a1408; border-color: #fde047;
+        }
+    </style>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+</head>
+<body>
+
+    <div id="top-bar">
+        <div class="player-pill" id="pill-white">
+            <div class="dot white"></div>
+            <span class="player-label">白棋</span>
+            <span class="turn-tag">落子</span>
+        </div>
+        <div class="btn-group">
+            <button id="btn-sound" onclick="game.toggleSound()">🔊 音效</button>
+            <button id="btn-flip" onclick="game.toggleFlip()">🔄 面对面</button>
+        </div>
+    </div>
+
+    <div id="hint">拖动空白旋转视角 · 点击交叉点落子 · 直线或斜线（含跨邻边）连成5子即胜</div>
+
+    <div id="win-modal">
+        <div class="win-card">
+            <h2 id="win-title">黑棋获胜！</h2>
+            <p id="win-sub">已连成五子（金色连线已标出）</p>
+            <div class="win-actions">
+                <button onclick="game.hideModal()">查看棋盘</button>
+                <button class="primary" onclick="game.reset()">再来一局</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="bottom-bar">
+        <div class="player-pill active" id="pill-black">
+            <div class="dot black"></div>
+            <span class="player-label">黑棋</span>
+            <span class="turn-tag">落子</span>
+        </div>
+        <div class="btn-group">
+            <button onclick="game.undo()">↩️ 悔棋</button>
+            <button onclick="game.reset()">🔄 重新开始</button>
+        </div>
+    </div>
+
+<script>
+/* 1. 简洁落子木声 */
+class StoneAudio {
+    constructor() {
+        this.enabled = true;
+        this.ctx = null;
+    }
+    play(isWhite) {
+        if (!this.enabled) return;
+        if (!this.ctx) {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (AC) this.ctx = new AC();
+        }
+        if (!this.ctx) return;
+        if (this.ctx.state === 'suspended') this.ctx.resume();
+
+        const t = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'triangle';
+        const f = isWhite ? 780 : 520;
+        osc.frequency.setValueAtTime(f, t);
+        osc.frequency.exponentialRampToValueAtTime(f * 0.38, t + 0.065);
+        gain.gain.setValueAtTime(0.35, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
+        osc.connect(gain).connect(this.ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.075);
+    }
+}
+
+/* 2. 3D 立方体外壳五子棋规则引擎（5x5x5 外壳 98 交叉点，支持面内 + 跨邻边直线/斜线五连） */
+const CubeGomokuEngine = (() => {
+    // 坐标范围 {-2, -1, 0, 1, 2}，外围包裹层满足 max(|x|, |y|, |z|) === 2，共 98 个节点
+    const NODES = [];
+    const KEY_TO_IDX = new Map();
+
+    for (let x = -2; x <= 2; x++) {
+        for (let y = -2; y <= 2; y++) {
+            for (let z = -2; z <= 2; z++) {
+                if (Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) === 2) {
+                    const idx = NODES.length;
+                    NODES.push({ idx, x, y, z });
+                    KEY_TO_IDX.set(`${x},${y},${z}`, idx);
+                }
+            }
+        }
+    }
+
+    // 预生成所有合法的五连路径：支持面内以及连续跨越多个邻面（2面、3面乃至环绕）的直线与斜线
+    const WIN_LINES = [];
+    const LINE_SET = new Set();
+
+    function addLine(indices) {
+        if (indices.length !== 5) return;
+        if (new Set(indices).size !== 5) return;
+        const sortedKey = indices.slice().sort((a, b) => a - b).join('-');
+        if (!LINE_SET.has(sortedKey)) {
+            LINE_SET.add(sortedKey);
+            WIN_LINES.push(indices);
+        }
+    }
+
+    const FACES = [
+        [1, 0, 0], [-1, 0, 0],
+        [0, 1, 0], [0, -1, 0],
+        [0, 0, 1], [0, 0, -1]
+    ];
+
+    function onFace(p, n) {
+        return (n[0] && p[0] === 2 * n[0]) ||
+               (n[1] && p[1] === 2 * n[1]) ||
+               (n[2] && p[2] === 2 * n[2]);
+    }
+
+    function inCube(p) {
+        return Math.abs(p[0]) <= 2 && Math.abs(p[1]) <= 2 && Math.abs(p[2]) <= 2;
+    }
+
+    // 沿立方体展开表面直线/45°斜线连续延伸5点，自动跨棱折转到相邻面
+    function traceSurfaceLines(path, n, v) {
+        if (path.length === 5) {
+            addLine(path.map(p => KEY_TO_IDX.get(`${p[0]},${p[1]},${p[2]}`)));
+            return;
+        }
+        const curr = path[path.length - 1];
+        const next = [curr[0] + v[0], curr[1] + v[1], curr[2] + v[2]];
+        if (!inCube(next)) return;
+
+        const nextPath = path.concat([next]);
+        if (nextPath.length === 5) {
+            addLine(nextPath.map(p => KEY_TO_IDX.get(`${p[0]},${p[1]},${p[2]}`)));
+            return;
+        }
+
+        const hitNormals = [];
+        for (let axis = 0; axis < 3; axis++) {
+            if (n[axis] === 0 && v[axis] !== 0 && next[axis] === 2 * v[axis]) {
+                const hn = [0, 0, 0];
+                hn[axis] = v[axis];
+                hitNormals.push(hn);
+            }
+        }
+
+        if (hitNormals.length === 0) {
+            traceSurfaceLines(nextPath, n, v);
+        } else {
+            for (const hn of hitNormals) {
+                const nv = [
+                    v[0] - hn[0] - n[0],
+                    v[1] - hn[1] - n[1],
+                    v[2] - hn[2] - n[2]
+                ];
+                for (let a = 0; a < 3; a++) {
+                    if (Math.abs(next[a] + nv[a]) > 2) {
+                        nv[a] = -nv[a];
+                    }
+                }
+                traceSurfaceLines(nextPath, hn, nv);
+            }
+        }
+    }
+
+    for (const node of NODES) {
+        const p0 = [node.x, node.y, node.z];
+        for (const n of FACES) {
+            if (!onFace(p0, n)) continue;
+            for (let dx = -1; dx <= 1; dx++) {
+                for (let dy = -1; dy <= 1; dy++) {
+                    for (let dz = -1; dz <= 1; dz++) {
+                        if (dx === 0 && dy === 0 && dz === 0) continue;
+                        const v0 = [dx, dy, dz];
+                        if (v0[0] * n[0] + v0[1] * n[1] + v0[2] * n[2] !== 0) continue;
+                        traceSurfaceLines([p0], n, v0);
+                    }
+                }
+            }
+        }
+    }
+
+    function checkWin(board, player) {
+        for (let i = 0; i < WIN_LINES.length; i++) {
+            const line = WIN_LINES[i];
+            if (
+                board[line[0]] === player &&
+                board[line[1]] === player &&
+                board[line[2]] === player &&
+                board[line[3]] === player &&
+                board[line[4]] === player
+            ) {
+                return line;
+            }
+        }
+        return null;
+    }
+
+    return { NODES, checkWin };
+})();
+
+/* 3. Three.js 3D 棋盘与对弈主控 */
+class StereoGomokuGame {
+    constructor() {
+        this.sound = new StoneAudio();
+        this.board = new Array(CubeGomokuEngine.NODES.length).fill(0); // 0空, 1黑, 2白
+        this.currentPlayer = 1; // 1黑先, 2白后
+        this.history = [];
+        this.gameOver = false;
+
+        this.scene = new THREE.Scene();
+        this.camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 100);
+        this.camera.position.set(7.6, 6.4, 8.8);
+
+        this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        this.renderer.setSize(window.innerWidth, window.innerHeight);
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        this.renderer.outputEncoding = THREE.sRGBEncoding;
+        document.body.appendChild(this.renderer.domElement);
+
+        // 柔和自然照明
+        this.scene.add(new THREE.AmbientLight(0xffffff, 0.78));
+        const dirLight1 = new THREE.DirectionalLight(0xfff8eb, 0.65);
+        dirLight1.position.set(8, 12, 10);
+        this.scene.add(dirLight1);
+        const dirLight2 = new THREE.DirectionalLight(0xdbeafe, 0.35);
+        dirLight2.position.set(-8, -10, -8);
+        this.scene.add(dirLight2);
+
+        this.controls = new THREE.OrbitControls(this.camera, this.renderer.domElement);
+        this.controls.enableDamping = true;
+        this.controls.dampingFactor = 0.08;
+        this.controls.enablePan = false;
+        this.controls.minDistance = 6.2;
+        this.controls.maxDistance = 16;
+
+        this.boardGroup = new THREE.Group();
+        this.scene.add(this.boardGroup);
+
+        this.hitColliders = [];
+        this.stoneMeshes = new Array(CubeGomokuEngine.NODES.length).fill(null);
+        this.lastMoveMarker = null;
+        this.winHighlightGroup = new THREE.Group();
+        this.boardGroup.add(this.winHighlightGroup);
+
+        this.buildWoodenCubeBoard();
+        this.buildIntersectionNodes();
+        this.bindEvents();
+
+        window.addEventListener('resize', () => {
+            this.camera.aspect = window.innerWidth / window.innerHeight;
+            this.camera.updateProjectionMatrix();
+            this.renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        this.animate();
+    }
+
+    // 绘制带有标准五子棋网格与天元星位的木纹贴图
+    createBoardFaceTexture() {
+        const size = 1024;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+
+        // 暖色榧木棋盘底色
+        ctx.fillStyle = '#cfa063';
+        ctx.fillRect(0, 0, size, size);
+
+        // 细腻木纹
+        ctx.strokeStyle = 'rgba(138, 88, 36, 0.14)';
+        ctx.lineWidth = 3;
+        for (let i = 0; i < 90; i++) {
+            const y = (i / 90) * size;
+            ctx.beginPath();
+            ctx.moveTo(0, y);
+            ctx.bezierCurveTo(size * 0.33, y + Math.sin(i) * 8, size * 0.66, y - Math.cos(i) * 8, size, y);
+            ctx.stroke();
+        }
+
+        // 5x5 网格线（对应坐标 -2, -1, 0, 1, 2，正好贴合立方体边缘，实现跨邻边无缝连接）
+        const pad = 42;
+        const span = size - pad * 2;
+        ctx.strokeStyle = '#2b1d10';
+        ctx.lineWidth = 5;
+
+        for (let i = 0; i < 5; i++) {
+            const pos = pad + (i / 4) * span;
+            // 横线
+            ctx.beginPath();
+            ctx.moveTo(pad, pos);
+            ctx.lineTo(size - pad, pos);
+            ctx.stroke();
+            // 竖线
+            ctx.beginPath();
+            ctx.moveTo(pos, pad);
+            ctx.lineTo(pos, size - pad);
+            ctx.stroke();
+        }
+
+        // 中心天元星位
+        ctx.fillStyle = '#2b1d10';
+        ctx.beginPath();
+        ctx.arc(size / 2, size / 2, 11, 0, Math.PI * 2);
+        ctx.fill();
+
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.anisotropy = 8;
+        tex.encoding = THREE.sRGBEncoding;
+        return tex;
+    }
+
+    buildWoodenCubeBoard() {
+        const tex = this.createBoardFaceTexture();
+        const mat = new THREE.MeshStandardMaterial({
+            map: tex,
+            roughness: 0.55,
+            metalness: 0.05
+        });
+        // 立方体边长 4.35，使得 5x5 网格线（±2.0）恰好落在六面与十二条棱边上
+        const cubeGeo = new THREE.BoxGeometry(4.35, 4.35, 4.35);
+        const cubeMesh = new THREE.Mesh(cubeGeo, mat);
+        this.boardGroup.add(cubeMesh);
+    }
+
+    buildIntersectionNodes() {
+        // 隐形触控碰撞球（放大点击热区，平板手指点按极准）
+        const hitGeo = new THREE.SphereGeometry(0.36, 12, 12);
+        const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+
+        // 视觉交叉点微标（棱边和角点略作提示，方便看清跨邻边位置）
+        const dotGeo = new THREE.SphereGeometry(0.065, 10, 10);
+        const dotMat = new THREE.MeshBasicMaterial({ color: 0x3b2613 });
+
+        CubeGomokuEngine.NODES.forEach(node => {
+            const pos = this.nodeToWorld(node);
+
+            const hitMesh = new THREE.Mesh(hitGeo, hitMat);
+            hitMesh.position.copy(pos);
+            hitMesh.userData = { nodeIdx: node.idx };
+            this.boardGroup.add(hitMesh);
+            this.hitColliders.push(hitMesh);
+
+            const dotMesh = new THREE.Mesh(dotGeo, dotMat);
+            dotMesh.position.copy(pos);
+            this.boardGroup.add(dotMesh);
+        });
+    }
+
+    nodeToWorld(node) {
+        // 映射到立方体表面 (±2.175)
+        const scale = 2.175 / 2;
+        return new THREE.Vector3(node.x * scale, node.y * scale, node.z * scale);
+    }
+
+    createStoneMesh(player, node) {
+        // 扁圆形围棋子几何体，根据所在面/棱/角的法线方向贴合表面
+        const geo = new THREE.SphereGeometry(0.36, 28, 20);
+        geo.scale(1, 0.56, 1);
+
+        const mat = player === 1
+            ? new THREE.MeshStandardMaterial({ color: 0x161616, roughness: 0.28, metalness: 0.15 })
+            : new THREE.MeshStandardMaterial({ color: 0xf7f5f0, roughness: 0.22, metalness: 0.08 });
+
+        const mesh = new THREE.Mesh(geo, mat);
+        const pos = this.nodeToWorld(node);
+        const normal = new THREE.Vector3(
+            Math.abs(node.x) === 2 ? Math.sign(node.x) : 0,
+            Math.abs(node.y) === 2 ? Math.sign(node.y) : 0,
+            Math.abs(node.z) === 2 ? Math.sign(node.z) : 0
+        ).normalize();
+
+        mesh.position.copy(pos).addScaledVector(normal, 0.09);
+        mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);
+        return mesh;
+    }
+
+    updateLastMoveMarker(node) {
+        if (this.lastMoveMarker) {
+            this.boardGroup.remove(this.lastMoveMarker);
+            this.lastMoveMarker = null;
+        }
+        if (!node) return;
+
+        const markerGeo = new THREE.SphereGeometry(0.085, 12, 12);
+        const markerMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+        const marker = new THREE.Mesh(markerGeo, markerMat);
+
+        const pos = this.nodeToWorld(node);
+        const normal = new THREE.Vector3(
+            Math.abs(node.x) === 2 ? Math.sign(node.x) : 0,
+            Math.abs(node.y) === 2 ? Math.sign(node.y) : 0,
+            Math.abs(node.z) === 2 ? Math.sign(node.z) : 0
+        ).normalize();
+
+        marker.position.copy(pos).addScaledVector(normal, 0.28);
+        this.boardGroup.add(marker);
+        this.lastMoveMarker = marker;
+    }
+
+    bindEvents() {
+        const raycaster = new THREE.Raycaster();
+        const pointer = new THREE.Vector2();
+        let downX = 0, downY = 0, isDrag = false;
+
+        const dom = this.renderer.domElement;
+        dom.addEventListener('pointerdown', (e) => {
+            downX = e.clientX;
+            downY = e.clientY;
+            isDrag = false;
+        });
+
+        dom.addEventListener('pointermove', (e) => {
+            if (Math.hypot(e.clientX - downX, e.clientY - downY) > 7) {
+                isDrag = true;
+            }
+        });
+
+        dom.addEventListener('pointerup', (e) => {
+            if (isDrag || this.gameOver) return;
+
+            pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+            pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+            raycaster.setFromCamera(pointer, this.camera);
+
+            const hits = raycaster.intersectObjects(this.hitColliders, false);
+            if (hits.length > 0) {
+                const nodeIdx = hits[0].object.userData.nodeIdx;
+                this.placeStone(nodeIdx);
+            }
+        });
+    }
+
+    placeStone(nodeIdx) {
+        if (this.gameOver || this.board[nodeIdx] !== 0) return;
+
+        const node = CubeGomokuEngine.NODES[nodeIdx];
+        this.board[nodeIdx] = this.currentPlayer;
+        this.history.push({ nodeIdx, player: this.currentPlayer });
+
+        const stone = this.createStoneMesh(this.currentPlayer, node);
+        this.boardGroup.add(stone);
+        this.stoneMeshes[nodeIdx] = stone;
+
+        this.updateLastMoveMarker(node);
+        this.sound.play(this.currentPlayer === 2);
+
+        const winLine = CubeGomokuEngine.checkWin(this.board, this.currentPlayer);
+        if (winLine) {
+            this.handleWin(this.currentPlayer, winLine);
+            return;
+        }
+
+        if (this.history.length === CubeGomokuEngine.NODES.length) {
+            this.gameOver = true;
+            document.getElementById('win-title').textContent = '平局！';
+            document.getElementById('win-sub').textContent = '六面全部落满，旗鼓相当';
+            document.getElementById('win-modal').classList.add('show');
+            return;
+        }
+
+        this.currentPlayer = this.currentPlayer === 1 ? 2 : 1;
+        this.updateTurnUI();
+    }
+
+    handleWin(winner, winLine) {
+        this.gameOver = true;
+        this.clearWinHighlight();
+
+        // 用金色连线与高亮环标出获胜的5颗棋子（跨棱边时清晰可见折线路径）
+        const pts = [];
+        const ringGeo = new THREE.TorusGeometry(0.41, 0.04, 12, 32);
+        const goldMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+
+        winLine.forEach(idx => {
+            const node = CubeGomokuEngine.NODES[idx];
+            const pos = this.nodeToWorld(node);
+            const normal = new THREE.Vector3(
+                Math.abs(node.x) === 2 ? Math.sign(node.x) : 0,
+                Math.abs(node.y) === 2 ? Math.sign(node.y) : 0,
+                Math.abs(node.z) === 2 ? Math.sign(node.z) : 0
+            ).normalize();
+
+            const center = pos.clone().addScaledVector(normal, 0.14);
+            pts.push(center);
+
+            const ring = new THREE.Mesh(ringGeo, goldMat);
+            ring.position.copy(center);
+            ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+            this.winHighlightGroup.add(ring);
+        });
+
+        const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
+        const lineMat = new THREE.LineBasicMaterial({ color: 0xfacc15, linewidth: 3 });
+        this.winHighlightGroup.add(new THREE.Line(lineGeo, lineMat));
+
+        document.getElementById('win-title').textContent = winner === 1 ? '黑棋获胜！' : '白棋获胜！';
+        document.getElementById('win-sub').textContent = '已连成五子（金色连线已标出）';
+        document.getElementById('win-modal').classList.add('show');
+    }
+
+    clearWinHighlight() {
+        while (this.winHighlightGroup.children.length > 0) {
+            this.winHighlightGroup.remove(this.winHighlightGroup.children[0]);
+        }
+    }
+
+    undo() {
+        if (this.history.length === 0) return;
+        this.hideModal();
+        this.clearWinHighlight();
+        this.gameOver = false;
+
+        const last = this.history.pop();
+        this.board[last.nodeIdx] = 0;
+        if (this.stoneMeshes[last.nodeIdx]) {
+            this.boardGroup.remove(this.stoneMeshes[last.nodeIdx]);
+            this.stoneMeshes[last.nodeIdx] = null;
+        }
+
+        const prev = this.history.length > 0
+            ? CubeGomokuEngine.NODES[this.history[this.history.length - 1].nodeIdx]
+            : null;
+        this.updateLastMoveMarker(prev);
+
+        this.currentPlayer = last.player;
+        this.updateTurnUI();
+    }
+
+    reset() {
+        this.hideModal();
+        this.clearWinHighlight();
+        this.board.fill(0);
+        this.history = [];
+        this.gameOver = false;
+        this.currentPlayer = 1;
+
+        for (let i = 0; i < this.stoneMeshes.length; i++) {
+            if (this.stoneMeshes[i]) {
+                this.boardGroup.remove(this.stoneMeshes[i]);
+                this.stoneMeshes[i] = null;
+            }
+        }
+        this.updateLastMoveMarker(null);
+        this.updateTurnUI();
+    }
+
+    updateTurnUI() {
+        document.getElementById('pill-black').classList.toggle('active', this.currentPlayer === 1);
+        document.getElementById('pill-white').classList.toggle('active', this.currentPlayer === 2);
+    }
+
+    toggleFlip() {
+        const bar = document.getElementById('top-bar');
+        const isFlipped = bar.classList.toggle('flipped');
+        document.getElementById('btn-flip').classList.toggle('active-btn', isFlipped);
+    }
+
+    toggleSound() {
+        this.sound.enabled = !this.sound.enabled;
+        const btn = document.getElementById('btn-sound');
+        btn.textContent = this.sound.enabled ? '🔊 音效' : '🔇 静音';
+    }
+
+    hideModal() {
+        document.getElementById('win-modal').classList.remove('show');
+    }
+
+    animate() {
+        requestAnimationFrame(() => this.animate());
+        this.controls.update();
+        this.renderer.render(this.scene, this.camera);
+    }
+}
+
+const game = new StereoGomokuGame();
+</script>
+</body>
+</html>
